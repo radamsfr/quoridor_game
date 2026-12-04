@@ -26,8 +26,18 @@ module game_ctrl (
     output     [80:0] legal,         // legal destinations for the player to move
     output            wall_ok_basic  // previewed wall passes count/overlap/cross checks
 );
-    localparam S_PLAY = 2'd0, S_CHECK = 2'd1, S_WIN = 2'd2;
-    reg [1:0] state;
+    localparam [2:0] S_PLAY       = 3'd0,
+                     S_CHECK      = 3'd1, // wall reachability check
+                     S_WIN        = 3'd2,
+                     S_MOVE_CHECK = 3'd3,
+                     S_MOVE_COMMIT= 3'd4;
+    reg [2:0] state;
+
+    // Registered pawn-move request; cursor inputs cannot change during validation.
+    reg [3:0] req_r, req_c;
+    reg       move_valid;
+    reg [80:0] legal_snapshot;
+    wire [6:0] req_idx = ({3'b0, req_r} * 7'd9) + {3'b0, req_c};
 
     // ---------------- move generation for the player to move ----------------
     wire [3:0] my_r  = turn ? p2r : p1r;
@@ -70,7 +80,6 @@ module game_ctrl (
     // ---------------- cursor limits ----------------
     wire [3:0] max_rc = mode_wall ? 4'd7 : 4'd8;
 
-    wire [6:0] cur_idx = cur_r * 4'd9 + cur_c;
 
     task new_game;
         begin
@@ -91,6 +100,9 @@ module game_ctrl (
             err_p <= 1'b0;
             pc_start <= 1'b0;
             t_hw <= 64'b0; t_vw <= 64'b0;
+            req_r <= 4'd0; req_c <= 4'd0;
+            move_valid <= 1'b0;
+            legal_snapshot <= 81'b0;
         end else begin
             err_p    <= 1'b0;
             pc_start <= 1'b0;
@@ -111,19 +123,11 @@ module game_ctrl (
                 if (btn_c_p) begin
                     if (!mode_wall) begin
                         // ----- pawn move -----
-                        if (cur_r <= 4'd8 && cur_c <= 4'd8 && legal[cur_idx]) begin
-                            if (!turn) begin
-                                p1r <= cur_r; p1c <= cur_c;
-                                if (cur_r == 4'd0) begin winner <= 2'd1; state <= S_WIN; end
-                                else begin turn <= 1'b1; cur_r <= p2r; cur_c <= p2c; end
-                            end else begin
-                                p2r <= cur_r; p2c <= cur_c;
-                                if (cur_r == 4'd8) begin winner <= 2'd2; state <= S_WIN; end
-                                else begin turn <= 1'b0; cur_r <= p1r; cur_c <= p1c; end
-                            end
-                        end else begin
-                            err_p <= 1'b1;
-                        end
+                        // Phase 1: snapshot the legal moves and requested destination.
+                        req_r <= cur_r;
+                        req_c <= cur_c;
+                        legal_snapshot <= legal;
+                        state <= S_MOVE_CHECK;
                     end else begin
                         // ----- wall placement: basic checks now, path check next -----
                         if (wall_ok_basic) begin
@@ -135,6 +139,44 @@ module game_ctrl (
                             err_p <= 1'b1;
                         end
                     end
+                end
+            end
+
+            S_MOVE_CHECK: begin
+                // Phase 2: select a bit from the registered legal move mask.
+                // Separates move generation and 81-way mux across cycles.
+                move_valid <= (req_r <= 4'd8 && req_c <= 4'd8)
+                              && legal_snapshot[req_idx];
+                state <= S_MOVE_COMMIT;
+            end
+
+            S_MOVE_COMMIT: begin
+                // Phase 3: commit using only the registered decision.
+                if (move_valid) begin
+                    if (!turn) begin
+                        p1r <= req_r; p1c <= req_c;
+                        if (req_r == 4'd0) begin
+                            winner <= 2'd1;
+                            state <= S_WIN;
+                        end else begin
+                            turn <= 1'b1;
+                            cur_r <= p2r; cur_c <= p2c;
+                            state <= S_PLAY;
+                        end
+                    end else begin
+                        p2r <= req_r; p2c <= req_c;
+                        if (req_r == 4'd8) begin
+                            winner <= 2'd2;
+                            state <= S_WIN;
+                        end else begin
+                            turn <= 1'b0;
+                            cur_r <= p1r; cur_c <= p1c;
+                            state <= S_PLAY;
+                        end
+                    end
+                end else begin
+                    err_p <= 1'b1;
+                    state <= S_PLAY;
                 end
             end
 
