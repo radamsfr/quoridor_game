@@ -53,6 +53,14 @@ module quoridor_top #(
     wire        turn, err_p, checking, wall_ok_basic;
     wire [1:0]  winner;
     wire [80:0] legal;
+    reg [80:0] legal_display;
+
+    always @(posedge clk) begin
+        if (rst)
+            legal_display <= 81'b0;
+        else
+            legal_display <= legal;
+    end
 
     game_ctrl u_game (
         .clk(clk), .rst(rst),
@@ -89,7 +97,7 @@ module quoridor_top #(
         .p1r(p1r), .p1c(p1c), .p2r(p2r), .p2c(p2c),
         .hw(hw), .vw(vw), .walls1(walls1), .walls2(walls2),
         .turn(turn), .cur_r(cur_r), .cur_c(cur_c), .winner(winner),
-        .legal(legal), .mode_wall(mode_wall), .orient_v(orient_v),
+        .legal(legal_display), .mode_wall(mode_wall), .orient_v(orient_v),
         .wall_ok_basic(wall_ok_basic), .err_flash(err_flash),
         .rgb(rgb), .hsync(Hsync), .vsync(Vsync)
     );
