@@ -1,0 +1,15 @@
+# Vivado generated project and build files
+vivado/
+.Xil/
+*.jou
+*.log
+*.str
+
+# Simulation outputs
+*.vcd
+*.wdb
+*.vvp
+
+# Operating system files
+.DS_Store
+Thumbs.db
