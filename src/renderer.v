@@ -2,7 +2,8 @@
 // Draws the Quoridor board on a 640x480 VGA screen.
 // Board: 9x9 cells of 40 px with 10 px wall grooves, top-left at (100,20).
 // Left panel = P1 (red): turn light + remaining walls. Right panel = P2 (blue).
-// Two pipeline stages (advanced on pix_en); hsync/vsync are delayed to match.
+// Three pixel-enable pipeline stages: geometry, draw flags, color.
+// HSync/VSync and video_on travel through the same pipeline as RGB.
 module renderer (
     input             clk,
     input             pix_en,
@@ -120,45 +121,83 @@ module renderer (
     wire left_pan   = (s1_x >= 20)  && (s1_x < 80);
     wire right_pan  = (s1_x >= 560) && (s1_x < 620);
 
+    // ---------------- stage 2: register drawing decisions ----------------
+    // This stage deliberately captures the result of legal[cell_i], which
+    // depends on the active player and can have a long/high-fanout path.
+    // Stage 3 only chooses a color from these registered decisions.
+    reg        s2_on, s2_hs, s2_vs;
+    reg        s2_inb, s2_incell;
+    reg        s2_left_pan, s2_right_pan, s2_in_hdr;
+    reg        s2_bar1, s2_bar2, s2_hdr_p1_on, s2_hdr_p2_on;
+    reg        s2_wall_here, s2_show_pre, s2_pre_ok;
+    reg        s2_show_legal, s2_p1, s2_p2, s2_edge;
+    reg        s2_cursor, s2_cursor_err;
+    reg [11:0] s2_bg_color, s2_cell_color;
+
+    always @(posedge clk) begin
+        if (pix_en) begin
+            s2_on           <= s1_on;
+            s2_hs           <= s1_hs;
+            s2_vs           <= s1_vs;
+            s2_inb          <= s1_inb;
+            s2_incell       <= in_cell;
+            s2_left_pan     <= left_pan;
+            s2_right_pan    <= right_pan;
+            s2_in_hdr       <= in_hdr;
+            s2_bar1         <= in_bars && bar_k < walls1;
+            s2_bar2         <= in_bars && bar_k < walls2;
+            s2_hdr_p1_on    <= !turn || winner == 2'd1;
+            s2_hdr_p2_on    <=  turn || winner == 2'd2;
+            s2_wall_here    <= wall_here;
+            s2_show_pre     <= show_pre;
+            s2_pre_ok       <= wall_ok_basic && !err_flash;
+            s2_show_legal   <= show_legal;
+            s2_p1           <= in_disc && on_p1;
+            s2_p2           <= in_disc && on_p2;
+            s2_edge         <= in_edge;
+            s2_cursor       <= on_cursor;
+            s2_cursor_err   <= err_flash;
+            s2_bg_color     <= winner == 2'd1 ? C_BG_W1 :
+                               winner == 2'd2 ? C_BG_W2 :
+                               err_flash ? C_BG_ERR : C_BG;
+            s2_cell_color   <= qy == 0 ? C_GOAL1 :
+                               qy == 8 ? C_GOAL2 : C_CELL;
+        end
+    end
+
+    // ---------------- stage 3: short color priority mux ----------------
     reg [11:0] color;
     always @(*) begin
-        // background
-        if (winner == 2'd1)      color = C_BG_W1;
-        else if (winner == 2'd2) color = C_BG_W2;
-        else if (err_flash)      color = C_BG_ERR;
-        else                     color = C_BG;
-
-        if (s1_inb) begin
-            if (in_cell) begin
-                if (qy == 0)        color = C_GOAL1;
-                else if (qy == 8)   color = C_GOAL2;
-                else                color = C_CELL;
-                if (show_legal)     color = C_LEGAL;
-                if (in_disc && on_p1) color = in_edge ? C_P1_EDGE : C_P1;
-                if (in_disc && on_p2) color = in_edge ? C_P2_EDGE : C_P2;
-                if (on_cursor)      color = err_flash ? C_PRE_BAD : C_CURSOR;
+        color = s2_bg_color;
+        if (s2_inb) begin
+            if (s2_incell) begin
+                color = s2_cell_color;
+                if (s2_show_legal) color = C_LEGAL;
+                if (s2_p1)         color = s2_edge ? C_P1_EDGE : C_P1;
+                if (s2_p2)         color = s2_edge ? C_P2_EDGE : C_P2;
+                if (s2_cursor)     color = s2_cursor_err ? C_PRE_BAD : C_CURSOR;
             end else begin
-                color = wall_here ? C_WALL : C_GROOVE;
-                if (show_pre)       color = (wall_ok_basic && !err_flash) ? C_PRE_OK : C_PRE_BAD;
+                color = s2_wall_here ? C_WALL : C_GROOVE;
+                if (s2_show_pre)   color = s2_pre_ok ? C_PRE_OK : C_PRE_BAD;
             end
-        end else if (left_pan) begin
-            if (in_hdr)
-                color = (!turn || winner == 2'd1) ? C_P1_ON : C_P1_OFF;
-            else if (in_bars && bar_k < walls1)
+        end else if (s2_left_pan) begin
+            if (s2_in_hdr)
+                color = s2_hdr_p1_on ? C_P1_ON : C_P1_OFF;
+            else if (s2_bar1)
                 color = C_P1;
-        end else if (right_pan) begin
-            if (in_hdr)
-                color = (turn || winner == 2'd2) ? C_P2_ON : C_P2_OFF;
-            else if (in_bars && bar_k < walls2)
+        end else if (s2_right_pan) begin
+            if (s2_in_hdr)
+                color = s2_hdr_p2_on ? C_P2_ON : C_P2_OFF;
+            else if (s2_bar2)
                 color = C_P2;
         end
     end
 
     always @(posedge clk) begin
         if (pix_en) begin
-            rgb   <= s1_on ? color : 12'h000;
-            hsync <= s1_hs;
-            vsync <= s1_vs;
+            rgb   <= s2_on ? color : 12'h000;
+            hsync <= s2_hs;
+            vsync <= s2_vs;
         end
     end
 endmodule
