@@ -5,7 +5,7 @@
 // jump straight over it; if a wall or the edge is behind the opponent,
 // step diagonally to either side of the opponent instead (if not walled).
 module move_gen (
-    input  [3:0]  pr, pc,      // current player's pawn
+    input  [3:0]  prow, pcol,      // current player's pawn
     input  [3:0]  orow, ocol,  // opponent's pawn
     input  [63:0] hw, vw,
     output reg [80:0] legal
@@ -16,7 +16,7 @@ module move_gen (
 
     always @(*) begin
         legal = 81'b0;
-        r0 = pr; c0 = pc; r1 = orow; c1 = ocol;
+        r0 = prow; c0 = pcol; r1 = orow; c1 = ocol;
         // default every scratch variable so no latches are inferred
         d2 = 0; nr = 0; nc = 0; jr = 0; jc = 0; sr = 0; sc = 0;
         for (d = 0; d < 4; d = d + 1) begin
